@@ -172,7 +172,7 @@
         <button class="opt-btn selected" onclick="selectOpt('count','10',this)">10문제</button>
         <button class="opt-btn"          onclick="selectOpt('count','20',this)">20문제</button>
         <button class="opt-btn"          onclick="selectOpt('count','50',this)">50문제</button>
-        <button class="opt-btn"          onclick="selectOpt('count','all',this)">전체</button>
+        <button class="opt-btn"          onclick="selectOpt('count','100',this)">100문제</button>
       </div>
     </div>
 
@@ -197,6 +197,7 @@
     <div class="feedback" id="feedback">
       <div class="fb-verdict" id="fbVerdict"></div>
       <div id="fbDesc"></div>
+      <div id="fbSrc" style="margin-top:8px;font-size:12px;opacity:.7;word-break:break-all"></div>
     </div>
     <button class="btn-next" id="btnNext" onclick="nextQuestion()">다음 문제 →</button>
   </div>
@@ -224,8 +225,9 @@
 
 </div>
 <script>
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwDLwiBpI4tneK4KgAKIFxYvreWWMe06Q9zyKh14s27CJnN1-XLLxFOgrTfCl7KHhwt/exec';
-const STORAGE_KEY = 'bwc_quiz_scores';
+/* 「모임 관리」 스프레드시트에 붙인 Apps Script 웹앱 주소를 넣으세요 (/exec 로 끝나야 합니다) */
+const SCRIPT_URL = 'PASTE_YOUR_EXEC_URL_HERE';
+const STORAGE_KEY = 'bwc_quiz_scores';   // 시트에 못 닿을 때를 대비한 예비 저장
 
 let allQuestions = [], questions = [];
 let current = 0, score = 0, answered = false;
@@ -235,6 +237,9 @@ const sectionTotal = { easy:0, mid:0, hard:0 };
 const levelKoMap   = { easy:'입문', mid:'중급', hard:'고급' };
 
 // ── 점수 저장 ──────────────────────────────────────────
+/* 기록은 시트에 쌓입니다. localStorage 는 시트에 못 닿았을 때를 위한 예비입니다. */
+let boardCache = null;
+
 function loadScores() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { return {}; }
 }
@@ -250,11 +255,51 @@ function saveScore(name, sc, total) {
   return { isNew, prev };
 }
 
+/* 시트에 기록 남기기 */
+async function postScore(name, sc, total) {
+  const body = {
+    kind: 'quiz', name, score: sc, total, level: selectedLevel,
+    parts: {
+      easy: [sectionScore.easy, sectionTotal.easy],
+      mid:  [sectionScore.mid,  sectionTotal.mid],
+      hard: [sectionScore.hard, sectionTotal.hard]
+    }
+  };
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetch(SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(body)
+      });
+      const j = await r.json();
+      if (j.ok) { boardCache = null; return true; }
+      return false;
+    } catch (e) { await new Promise(res => setTimeout(res, 1200)); }
+  }
+  return false;
+}
+
+/* 시트에서 순위 가져오기 — 실패하면 이 기기 기록으로 대신합니다 */
+async function fetchBoard() {
+  if (boardCache) return boardCache;
+  try {
+    const r = await fetch(SCRIPT_URL + '?action=quizboard');
+    const j = await r.json();
+    if (Array.isArray(j)) { boardCache = { list: j, live: true }; return boardCache; }
+  } catch (e) {}
+  return { list: Object.values(loadScores()).sort((a, b) => b.pct - a.pct), live: false };
+}
+
 // ── 리더보드 ──────────────────────────────────────────
-function renderLb() {
-  const list = Object.values(loadScores()).sort((a,b) => b.pct - a.pct);
-  const el   = document.getElementById('lbList');
-  if (!list.length) { el.innerHTML = '<div class="lb-empty">아직 기록이 없어요 🥃</div>'; return; }
+async function renderLb() {
+  const el = document.getElementById('lbList');
+  el.innerHTML = '<div class="lb-empty">불러오는 중… 🥃</div>';
+  const { list, live } = await fetchBoard();
+  if (!list.length) {
+    el.innerHTML = '<div class="lb-empty">아직 기록이 없어요 🥃</div>';
+    return;
+  }
   const medals = ['🥇','🥈','🥉'];
   el.innerHTML = list.map((r,i) => `
     <div class="lb-row">
@@ -262,7 +307,8 @@ function renderLb() {
       <span class="lb-name">${r.name}</span>
       <span class="lb-score">${r.score}/${r.total} (${r.pct}%)</span>
       <span class="lb-meta">${r.date}</span>
-    </div>`).join('');
+    </div>`).join('')
+    + (live ? '' : '<div class="lb-empty">⚠️ 시트에 닿지 못해 이 기기 기록만 보여줍니다</div>');
 }
 function toggleLb() {
   const w = document.getElementById('lbWrap');
@@ -302,12 +348,12 @@ function parseAnswer(type, raw) {
 }
 async function loadQuestions() {
   try {
-    const res = await fetch(SCRIPT_URL);
+    const res = await fetch(SCRIPT_URL + '?action=quiz');
     const raw = await res.json();
     allQuestions = raw.map(q => ({
       level: q.level, levelKo: levelKoMap[q.level] || q.level,
       type: q.type, q: q.q, choices: q.choices || [],
-      answer: parseAnswer(q.type, q.answer), desc: q.desc
+      answer: parseAnswer(q.type, q.answer), desc: q.desc, src: q.src || ''
     }));
     const easy = allQuestions.filter(q=>q.level==='easy').length;
     const mid  = allQuestions.filter(q=>q.level==='mid').length;
@@ -375,7 +421,7 @@ function selectMC(idx) {
     else if (i === idx) b.classList.add('wrong');
   });
   const ok = idx === q.answer;
-  showFeedback(ok, q.desc);
+  showFeedback(ok, q.desc, q.src);
   if (ok) { score++; sectionScore[q.level]++; }
 }
 
@@ -386,15 +432,26 @@ function selectOX(val) {
   const ok = val === q.answer;
   (q.answer ? document.querySelector('.o-btn') : document.querySelector('.x-btn')).classList.add('correct');
   if (!ok) (val ? document.querySelector('.o-btn') : document.querySelector('.x-btn')).classList.add('wrong');
-  showFeedback(ok, q.desc);
+  showFeedback(ok, q.desc, q.src);
   if (ok) { score++; sectionScore[q.level]++; }
 }
 
-function showFeedback(ok, desc) {
+function srcHost(u) {
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; }
+}
+function showFeedback(ok, desc, src) {
   const fb = document.getElementById('feedback');
   fb.style.display = 'block'; fb.className = 'feedback ' + (ok ? 'correct' : 'wrong');
   document.getElementById('fbVerdict').textContent = ok ? '✅ 정답!' : '❌ 오답!';
   document.getElementById('fbDesc').textContent = desc;
+  const sc = document.getElementById('fbSrc');
+  if (src) {
+    const a = document.createElement('a');
+    a.href = src; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.style.color = 'inherit';
+    a.textContent = '출처 · ' + srcHost(src);
+    sc.textContent = ''; sc.appendChild(a); sc.style.display = 'block';
+  } else { sc.textContent = ''; sc.style.display = 'none'; }
   const btn = document.getElementById('btnNext');
   btn.style.display = 'block';
   btn.textContent = current < questions.length - 1 ? '다음 문제 →' : '결과 보기 🥃';
@@ -428,13 +485,17 @@ function showResult() {
   document.getElementById('resultTitle').textContent = title;
   document.getElementById('resultMsg').textContent   = msg;
 
-  // 최고점수 저장
+  // 최고점수 저장 — 시트에 남기고, 이 기기에도 예비로 적어 둡니다
   const { isNew, prev } = saveScore(playerName, score, total);
   const curPct = Math.round(pct * 100);
   const recEl  = document.getElementById('newRecord');
   if (isNew && prev) recEl.textContent = `🎉 신기록! (이전 최고: ${prev.score}/${prev.total}, ${prev.pct}%)`;
   else if (isNew)    recEl.textContent = `🎉 ${playerName}님의 첫 기록이 등록됐어요!`;
   else               recEl.textContent = `최고기록: ${prev.score}/${prev.total} (${prev.pct}%) · 오늘: ${score}/${total} (${curPct}%)`;
+  postScore(playerName, score, total).then(ok => {
+    if (ok) recEl.textContent += ' · 시트에 기록됨';
+    else    recEl.textContent += ' · ⚠️ 시트 기록 실패 (이 기기에는 남았습니다)';
+  });
 
   const badges = [];
   if (sectionTotal.easy > 0 && sectionScore.easy === sectionTotal.easy) badges.push('🟢 입문 올클');
