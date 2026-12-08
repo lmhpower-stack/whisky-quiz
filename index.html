@@ -475,7 +475,7 @@ function showResult() {
   document.getElementById('sbHard').textContent = `${sectionScore.hard}/${sectionTotal.hard}`;
 
   let icon, title, msg;
-  if (pct >= 0.9)      { icon='🏆'; title='위스키 마스터';   msg='완벽합니다! 부천 위스키 클럽 블라인드 테이스팅을 이끌어주세요.'; }
+  if (pct >= 0.9)      { icon='🏆'; title='위스키 마스터';   msg='완벽합니다! 블라인드 테이스팅을 이끌어주세요.'; }
   else if (pct >= 0.7) { icon='🥃'; title='숙련된 테이스터'; msg='훌륭해요! 한두 번의 시음회면 마스터에 도달할 것 같습니다.'; }
   else if (pct >= 0.5) { icon='🌾'; title='성장하는 애호가'; msg='위스키 세계의 깊이를 알아가는 중이시네요. 모임에서 함께 공부해봐요.'; }
   else if (pct >= 0.3) { icon='🔰'; title='입문자';          msg='위스키는 마시면서 배우는 게 제일 좋습니다. 다음 모임에서 같이 시음해요!'; }
